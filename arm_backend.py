@@ -109,7 +109,7 @@ class ArmLine:
     def step(self):
         self.tick_no += 1
         if self.state == State.PRODUCTIVE:
-            self.servo_temp += self.rng.uniform(0.5, 2.5)
+            self.servo_temp += self.rng.uniform(0.03, 0.2)
             if self.servo_temp >= TEMP_FAULT:
                 self.state = State.DOWNTIME
                 self.fault = "Servo overheat"
@@ -117,7 +117,7 @@ class ArmLine:
                 return
             self._run_production()
         else:
-            self.servo_temp = max(TEMP_AMBIENT, self.servo_temp - 1.5)
+            self.servo_temp = max(TEMP_AMBIENT, self.servo_temp - 0.5)
 
     def _run_production(self):
         # 1) component makers + component QC
