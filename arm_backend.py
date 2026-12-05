@@ -2,6 +2,7 @@
 import random
 from collections import deque
 from dataclasses import dataclass
+from datetime import date, timedelta
 from enum import Enum
 
 
@@ -9,6 +10,7 @@ class State(Enum):
     STANDBY = "Standby"
     PRODUCTIVE = "Productive"
     DOWNTIME = "Unscheduled Downtime"
+    SCHEDULED = "Scheduled Downtime"
 
 
 # name: (parts per arm, defect rate, [reasons])
@@ -46,6 +48,12 @@ FINAL_REASON = "Position error above tolerance"
 BIN_LIMIT = 12
 TEMP_AMBIENT, TEMP_FAULT, TEMP_RESET = 25.0, 70.0, 45.0
 
+# Preventive maintenance: every 2 weeks of "factory time".
+# Demo time compression: 300 productive ticks (2.5 min) = 14 days.
+PM_INTERVAL_TICKS = 300
+PM_DURATION_TICKS = 40
+PM_INTERVAL_DAYS = 14
+
 
 @dataclass
 class DefectEvent:
@@ -65,6 +73,11 @@ class ArmLine:
         self.tick_no = 0
         self.fault = ""
         self.servo_temp = TEMP_AMBIENT
+        self.run_ticks = 0          # productive ticks since last inspection
+        self.pm_left = 0
+        self.pm_count = 0
+        self.base_date = date.today()
+        self.events = []            # downtime events for the CMMS (HMI sends them)
         self.bins = {n: deque() for n in list(PARTS) + list(SUBS)}
         self.final_bin = 0
         self.produced = {n: 0 for n in list(PARTS) + list(SUBS)}
@@ -89,6 +102,9 @@ class ArmLine:
             self.state = State.STANDBY
 
     # ---- helpers ----
+    def _sim_date(self, days):
+        return (self.base_date + timedelta(days=days)).isoformat()
+
     def _inspect(self, stage, name, rate, reasons):
         """Return True if good. Otherwise log the defect with its reason."""
         if self.rng.random() < rate:
@@ -109,13 +125,33 @@ class ArmLine:
     def step(self):
         self.tick_no += 1
         if self.state == State.PRODUCTIVE:
-            self.servo_temp += self.rng.uniform(0.03, 0.2)
+            self.servo_temp += self.rng.uniform(0.04, 0.32)
             if self.servo_temp >= TEMP_FAULT:
                 self.state = State.DOWNTIME
                 self.fault = "Servo overheat"
                 self.defects.append(DefectEvent(self.tick_no, "machine", "servo", "Servo overheat"))
+                days = self.pm_count * PM_INTERVAL_DAYS + int(PM_INTERVAL_DAYS * self.run_ticks / PM_INTERVAL_TICKS)
+                self.events.append({"kind": "unscheduled", "sim_date": self._sim_date(days),
+                                    "note": "Servo overheat", "duration_ticks": 0})
+                return
+            self.run_ticks += 1
+            if self.run_ticks >= PM_INTERVAL_TICKS:
+                self.state = State.SCHEDULED
+                self.pm_left = PM_DURATION_TICKS
                 return
             self._run_production()
+        elif self.state == State.SCHEDULED:
+            # planned inspection: fans cleaned, servo cools quickly
+            self.servo_temp = max(TEMP_AMBIENT, self.servo_temp - 1.0)
+            self.pm_left -= 1
+            if self.pm_left <= 0:
+                self.pm_count += 1
+                self.run_ticks = 0
+                self.events.append({"kind": "scheduled",
+                                    "sim_date": self._sim_date(self.pm_count * PM_INTERVAL_DAYS),
+                                    "note": "Biweekly equipment inspection",
+                                    "duration_ticks": PM_DURATION_TICKS})
+                self.state = State.PRODUCTIVE
         else:
             self.servo_temp = max(TEMP_AMBIENT, self.servo_temp - 0.5)
 

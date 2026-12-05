@@ -1,8 +1,14 @@
 """HMI for the robotic arm production line (Tkinter) + InfluxDB writer."""
+import threading
 import tkinter as tk
 from tkinter import ttk
 
-from arm_backend import (PARTS, SUBS, TEMP_RESET, ArmLine, State)
+from arm_backend import PARTS, PM_INTERVAL_TICKS, SUBS, TEMP_RESET, ArmLine, State
+
+try:
+    import requests
+except ImportError:  # CMMS reporting is optional
+    requests = None
 
 try:
     from influxdb_client import InfluxDBClient, Point
@@ -12,12 +18,29 @@ except ImportError:  # HMI still works without the database
 
 URL, TOKEN, ORG, BUCKET = "http://localhost:8086", "my-super-secret-token", "lecture", "factory"
 TICK_MS = 500
-COLORS = {State.PRODUCTIVE: "#2e9e4f", State.STANDBY: "#e0a800", State.DOWNTIME: "#d63232"}
+CMMS_URL = "http://localhost:5000/api/downtime"
+COLORS = {State.PRODUCTIVE: "#2e9e4f", State.STANDBY: "#e0a800",
+          State.DOWNTIME: "#d63232", State.SCHEDULED: "#2f6fd6"}
+
+
+def post_to_cmms(event):
+    """Send a downtime event to the CMMS web app (never blocks the HMI)."""
+    if requests is None:
+        return
+
+    def run():
+        try:
+            requests.post(CMMS_URL, json=event, timeout=2)
+        except Exception as exc:  # noqa: BLE001
+            print("CMMS not reachable:", exc)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 class InfluxWriter:
     def __init__(self):
         self.ok = False
+        self.api = None
         if InfluxDBClient is None:
             return
         try:
@@ -28,10 +51,11 @@ class InfluxWriter:
             print("InfluxDB not available:", exc)
 
     def write(self, points):
-        if not self.ok:
+        if self.api is None:
             return
         try:
             self.api.write(bucket=BUCKET, org=ORG, record=points)
+            self.ok = True
         except Exception as exc:  # noqa: BLE001
             print("InfluxDB write failed:", exc)
             self.ok = False
@@ -66,6 +90,8 @@ class App:
         self.temp_lbl.pack(side="left")
         self.count_lbl = tk.Label(info, font=("Arial", 12))
         self.count_lbl.pack(side="right")
+        self.pm_lbl = tk.Label(root, font=("Arial", 11), fg="#2f6fd6", anchor="w", padx=10)
+        self.pm_lbl.pack(fill="x")
 
         self.tree = ttk.Treeview(root, columns=("bin", "made", "rej"), height=len(PARTS) + len(SUBS))
         self.tree.heading("#0", text="Part / sub-assembly")
@@ -98,6 +124,10 @@ class App:
 
     def loop(self):
         self.line.step()
+        while self.line.events:
+            ev = self.line.events.pop(0)
+            ev["duration_s"] = ev.pop("duration_ticks") * TICK_MS // 1000
+            post_to_cmms(ev)
         self.refresh()
         self.send_to_db()
         self.root.after(TICK_MS, self.loop)
@@ -108,8 +138,16 @@ class App:
         if ln.fault:
             hot = ln.servo_temp > TEMP_RESET
             self.fault_lbl.config(text="FAULT: %s%s" % (ln.fault, "  (cooling down...)" if hot else "  - press RESET"))
+        elif ln.state == State.SCHEDULED:
+            self.fault_lbl.config(text="Scheduled maintenance: inspecting equipment (%d s left)"
+                                  % (ln.pm_left * TICK_MS // 1000), fg="#2f6fd6")
         else:
             self.fault_lbl.config(text="")
+        if ln.fault:
+            self.fault_lbl.config(fg="#d63232")
+        left = (PM_INTERVAL_TICKS - ln.run_ticks) * TICK_MS // 1000
+        self.pm_lbl.config(text="Next scheduled inspection (every 2 weeks, shown as 2.5 min): in %d s of run time" % left
+                           if ln.state != State.SCHEDULED else "Planned inspection in progress")
         self.temp_lbl.config(text="Servo temperature: %.1f C" % ln.servo_temp)
         self.count_lbl.config(text="Shipped: %d   Rejected: %d" % (ln.arms_shipped, ln.arms_rejected))
         self.db_lbl.config(text="InfluxDB: connected" if self.db.ok else "InfluxDB: offline",
