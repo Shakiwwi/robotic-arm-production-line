@@ -1,0 +1,170 @@
+"""Backend for the 3-DOF robotic arm production line (no GUI, no database)."""
+import random
+from collections import deque
+from dataclasses import dataclass
+from enum import Enum
+
+
+class State(Enum):
+    STANDBY = "Standby"
+    PRODUCTIVE = "Productive"
+    DOWNTIME = "Unscheduled Downtime"
+
+
+# name: (parts per arm, defect rate, [reasons])
+PARTS = {
+    "base_plate":        (1, 0.02, ["Warped, does not sit flat"]),
+    "turntable_bracket": (1, 0.03, ["Mounting holes misaligned"]),
+    "shoulder_bracket":  (1, 0.03, ["Bent U-shape"]),
+    "servo":             (4, 0.06, ["Jitters under load", "Does not reach full range"]),
+    "servo_horn":        (4, 0.02, ["Stripped teeth"]),
+    "link1":             (1, 0.04, ["Bent", "Wrong length"]),
+    "link2":             (1, 0.04, ["Bent", "Wrong length"]),
+    "gripper_body":      (1, 0.02, ["Cracked frame"]),
+    "gripper_finger":    (2, 0.05, ["Fingers do not close evenly"]),
+    "pivot_pin":         (2, 0.04, ["Loose fit"]),
+    "controller_board":  (1, 0.05, ["Firmware flash failed"]),
+    "power_connector":   (1, 0.02, ["No power output"]),
+    "wiring_harness":    (1, 0.04, ["Loose wire connection"]),
+    "screw_kit":         (1, 0.01, ["Wrong screw size in kit"]),
+}
+
+# sub-assembly: ({part or sub-assembly: count}, defect rate, [reasons])
+SUBS = {
+    "base_joint":      ({"servo": 1, "servo_horn": 1, "turntable_bracket": 1}, 0.03, ["Range-of-motion test failed"]),
+    "shoulder_joint":  ({"servo": 1, "servo_horn": 1, "shoulder_bracket": 1}, 0.03, ["Range-of-motion test failed"]),
+    "elbow_joint":     ({"servo": 1, "servo_horn": 1}, 0.03, ["Range-of-motion test failed"]),
+    "gripper":         ({"servo": 1, "servo_horn": 1, "gripper_body": 1, "gripper_finger": 2, "pivot_pin": 2}, 0.03, ["Open/close test failed"]),
+    "controller_unit": ({"controller_board": 1, "power_connector": 1}, 0.02, ["Self-test failed"]),
+    "arm_structure":   ({"base_plate": 1, "link1": 1, "link2": 1}, 0.02, ["Structure not straight"]),
+}
+FINAL = {"base_joint": 1, "shoulder_joint": 1, "elbow_joint": 1, "gripper": 1,
+         "controller_unit": 1, "arm_structure": 1, "wiring_harness": 1, "screw_kit": 1}
+FINAL_RATE = 0.04
+FINAL_REASON = "Position error above tolerance"
+
+BIN_LIMIT = 12
+TEMP_AMBIENT, TEMP_FAULT, TEMP_RESET = 25.0, 70.0, 45.0
+
+
+@dataclass
+class DefectEvent:
+    tick: int
+    stage: str
+    item: str
+    reason: str
+
+
+class ArmLine:
+    def __init__(self, seed=None):
+        self.rng = random.Random(seed)
+        self.reset()
+
+    def reset(self):
+        self.state = State.STANDBY
+        self.tick_no = 0
+        self.fault = ""
+        self.servo_temp = TEMP_AMBIENT
+        self.bins = {n: deque() for n in list(PARTS) + list(SUBS)}
+        self.final_bin = 0
+        self.produced = {n: 0 for n in list(PARTS) + list(SUBS)}
+        self.rejected = {n: 0 for n in list(PARTS) + list(SUBS)}
+        self.arms_built = 0
+        self.arms_shipped = 0
+        self.arms_rejected = 0
+        self.defects = []
+
+    # ---- controls ----
+    def start(self):
+        if self.state == State.STANDBY:
+            self.state = State.PRODUCTIVE
+
+    def stop(self):
+        if self.state == State.PRODUCTIVE:
+            self.state = State.STANDBY
+
+    def reset_fault(self):
+        if self.state == State.DOWNTIME and self.servo_temp <= TEMP_RESET:
+            self.fault = ""
+            self.state = State.STANDBY
+
+    # ---- helpers ----
+    def _inspect(self, stage, name, rate, reasons):
+        """Return True if good. Otherwise log the defect with its reason."""
+        if self.rng.random() < rate:
+            reason = self.rng.choice(reasons)
+            self.defects.append(DefectEvent(self.tick_no, stage, name, reason))
+            return False
+        return True
+
+    def _take(self, recipe):
+        if all(len(self.bins[k]) >= v for k, v in recipe.items()):
+            for k, v in recipe.items():
+                for _ in range(v):
+                    self.bins[k].popleft()
+            return True
+        return False
+
+    # ---- one simulation step ----
+    def step(self):
+        self.tick_no += 1
+        if self.state == State.PRODUCTIVE:
+            self.servo_temp += self.rng.uniform(0.5, 2.5)
+            if self.servo_temp >= TEMP_FAULT:
+                self.state = State.DOWNTIME
+                self.fault = "Servo overheat"
+                self.defects.append(DefectEvent(self.tick_no, "machine", "servo", "Servo overheat"))
+                return
+            self._run_production()
+        else:
+            self.servo_temp = max(TEMP_AMBIENT, self.servo_temp - 1.5)
+
+    def _run_production(self):
+        # 1) component makers + component QC
+        for name, (qty, rate, reasons) in PARTS.items():
+            for _ in range(qty):
+                if len(self.bins[name]) >= BIN_LIMIT:
+                    break
+                self.produced[name] += 1
+                if self._inspect("component QC", name, rate, reasons):
+                    self.bins[name].append(name)
+                else:
+                    self.rejected[name] += 1
+        # 2) sub-assemblies + sub-assembly test
+        for name, (recipe, rate, reasons) in SUBS.items():
+            if len(self.bins[name]) < BIN_LIMIT and self._take(recipe):
+                self.produced[name] += 1
+                if self._inspect("sub-assembly test", name, rate, reasons):
+                    self.bins[name].append(name)
+                else:
+                    self.rejected[name] += 1
+        # 3) final assembly + calibration test + packaging
+        if self._take(FINAL):
+            self.arms_built += 1
+            if self._inspect("final QC", "robot_arm", FINAL_RATE, [FINAL_REASON]):
+                self.arms_shipped += 1
+            else:
+                self.arms_rejected += 1
+
+    def snapshot(self):
+        return {
+            "state": self.state.value,
+            "fault": self.fault,
+            "servo_temp": round(self.servo_temp, 1),
+            "arms_built": self.arms_built,
+            "arms_shipped": self.arms_shipped,
+            "arms_rejected": self.arms_rejected,
+        }
+
+
+if __name__ == "__main__":
+    line = ArmLine(seed=1)
+    line.start()
+    for _ in range(300):
+        line.step()
+        if line.state == State.DOWNTIME:
+            print("FAULT:", line.fault, "at tick", line.tick_no)
+            break
+    print(line.snapshot())
+    for d in line.defects[-5:]:
+        print(d)
