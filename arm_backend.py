@@ -48,6 +48,21 @@ FINAL_REASON = "Position error above tolerance"
 BIN_LIMIT = 12
 TEMP_AMBIENT, TEMP_FAULT, TEMP_RESET = 25.0, 70.0, 45.0
 
+# Thermal model of the assembly robot servo (first-order heating / cooling):
+#   dT = HEAT_POWER * load - COOL_K * fan_eff * (T - ambient)       (per tick)
+# load     : random per work cycle (batch weight, stiff joint ...)
+# fan_eff  : cooling fan efficiency, drops with run time since the last service
+HEAT_POWER = 0.30
+COOL_K = 0.004
+LOAD_RANGE = (0.6, 1.5)
+FAN_WEAR_PER_TICK = 0.0012
+FAN_MIN_EFF = 0.5
+IDLE_COOL_K = 0.02          # cooling when the servo is not working
+PM_COOL_K = 0.08            # cooling during the planned inspection (fan serviced)
+SENSOR_NOISE = 0.15         # temperature sensor noise (deg C)
+PM_ENABLED = True           # set False to compare "no preventive maintenance"
+FAULT_NAME = "Assembly servo overheat"
+
 # Preventive maintenance: every 2 weeks of "factory time".
 # Demo time compression: 300 productive ticks (2.5 min) = 14 days.
 PM_INTERVAL_TICKS = 300
@@ -73,6 +88,8 @@ class ArmLine:
         self.tick_no = 0
         self.fault = ""
         self.servo_temp = TEMP_AMBIENT
+        self.temp_sensor = TEMP_AMBIENT
+        self.load = self._new_load()
         self.run_ticks = 0          # productive ticks since last inspection
         self.pm_left = 0
         self.pm_count = 0
@@ -90,6 +107,7 @@ class ArmLine:
     # ---- controls ----
     def start(self):
         if self.state == State.STANDBY:
+            self.load = self._new_load()
             self.state = State.PRODUCTIVE
 
     def stop(self):
@@ -99,9 +117,19 @@ class ArmLine:
     def reset_fault(self):
         if self.state == State.DOWNTIME and self.servo_temp <= TEMP_RESET:
             self.fault = ""
+            self.load = self._new_load()
             self.state = State.STANDBY
 
     # ---- helpers ----
+    def _new_load(self):
+        return self.rng.uniform(*LOAD_RANGE)
+
+    def fan_eff(self):
+        return max(FAN_MIN_EFF, 1.0 - FAN_WEAR_PER_TICK * self.run_ticks)
+
+    def _read_sensor(self):
+        self.temp_sensor = self.servo_temp + self.rng.gauss(0, SENSOR_NOISE)
+
     def _sim_date(self, days):
         return (self.base_date + timedelta(days=days)).isoformat()
 
@@ -125,24 +153,28 @@ class ArmLine:
     def step(self):
         self.tick_no += 1
         if self.state == State.PRODUCTIVE:
-            self.servo_temp += self.rng.uniform(0.04, 0.32)
+            heat = HEAT_POWER * self.load
+            cool = COOL_K * self.fan_eff() * (self.servo_temp - TEMP_AMBIENT)
+            self.servo_temp += heat - cool
+            self._read_sensor()
             if self.servo_temp >= TEMP_FAULT:
                 self.state = State.DOWNTIME
-                self.fault = "Servo overheat"
-                self.defects.append(DefectEvent(self.tick_no, "machine", "servo", "Servo overheat"))
+                self.fault = FAULT_NAME
+                self.defects.append(DefectEvent(self.tick_no, "machine", "assembly_servo", FAULT_NAME))
                 days = self.pm_count * PM_INTERVAL_DAYS + int(PM_INTERVAL_DAYS * self.run_ticks / PM_INTERVAL_TICKS)
                 self.events.append({"kind": "unscheduled", "sim_date": self._sim_date(days),
-                                    "note": "Servo overheat", "duration_ticks": 0})
+                                    "note": FAULT_NAME, "duration_ticks": 0})
                 return
             self.run_ticks += 1
-            if self.run_ticks >= PM_INTERVAL_TICKS:
+            if PM_ENABLED and self.run_ticks >= PM_INTERVAL_TICKS:
                 self.state = State.SCHEDULED
                 self.pm_left = PM_DURATION_TICKS
                 return
             self._run_production()
         elif self.state == State.SCHEDULED:
             # planned inspection: fans cleaned, servo cools quickly
-            self.servo_temp = max(TEMP_AMBIENT, self.servo_temp - 1.0)
+            self.servo_temp -= PM_COOL_K * (self.servo_temp - TEMP_AMBIENT)
+            self._read_sensor()
             self.pm_left -= 1
             if self.pm_left <= 0:
                 self.pm_count += 1
@@ -151,9 +183,11 @@ class ArmLine:
                                     "sim_date": self._sim_date(self.pm_count * PM_INTERVAL_DAYS),
                                     "note": "Biweekly equipment inspection",
                                     "duration_ticks": PM_DURATION_TICKS})
+                self.load = self._new_load()
                 self.state = State.PRODUCTIVE
         else:
-            self.servo_temp = max(TEMP_AMBIENT, self.servo_temp - 0.5)
+            self.servo_temp -= IDLE_COOL_K * (self.servo_temp - TEMP_AMBIENT)
+            self._read_sensor()
 
     def _run_production(self):
         # 1) component makers + component QC
@@ -186,7 +220,7 @@ class ArmLine:
         return {
             "state": self.state.value,
             "fault": self.fault,
-            "servo_temp": round(self.servo_temp, 1),
+            "servo_temp": round(self.temp_sensor, 1),
             "arms_built": self.arms_built,
             "arms_shipped": self.arms_shipped,
             "arms_rejected": self.arms_rejected,

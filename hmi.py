@@ -148,7 +148,7 @@ class App:
         left = (PM_INTERVAL_TICKS - ln.run_ticks) * TICK_MS // 1000
         self.pm_lbl.config(text="Next scheduled inspection (every 2 weeks, shown as 2.5 min): in %d s of run time" % left
                            if ln.state != State.SCHEDULED else "Planned inspection in progress")
-        self.temp_lbl.config(text="Servo temperature: %.1f C" % ln.servo_temp)
+        self.temp_lbl.config(text="Assembly servo temperature: %.1f C" % ln.temp_sensor)
         self.count_lbl.config(text="Shipped: %d   Rejected: %d" % (ln.arms_shipped, ln.arms_rejected))
         self.db_lbl.config(text="InfluxDB: connected" if self.db.ok else "InfluxDB: offline",
                            fg="#2e9e4f" if self.db.ok else "#d63232")
@@ -163,7 +163,7 @@ class App:
         if InfluxDBClient is None:
             return
         points = [Point("machine").tag("line", "A")
-                  .field("temperature", float(ln.servo_temp))
+                  .field("temperature", float(ln.temp_sensor))
                   .field("parts_total", ln.arms_shipped)
                   .field("rejected_total", ln.arms_rejected)
                   .field("state", ln.state.value)]
