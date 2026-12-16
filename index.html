@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robotic Arm Production Line</title>
+<meta name="description" content="Python simulation of a 3-DOF robotic arm production line with defect-aware backend, HMI, InfluxDB, Grafana and CMMS.">
+<style>
+  :root {
+    --bg: #10151c; --panel: #19212b; --panel2: #222c38; --line: #2c3947;
+    --text: #e6edf3; --muted: #8b98a5;
+    --green: #2ea043; --yellow: #d29922; --red: #da3633; --blue: #388bfd;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif; }
+  a { color: var(--blue); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+  header.top { position: sticky; top: 0; z-index: 5; background: rgba(16,21,28,.92);
+               backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+  header.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 52px; }
+  header.top b { letter-spacing: .08em; font-size: .85rem; }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: .9rem; }
+  nav a:hover { color: var(--text); }
+  .hero { padding: 64px 0 40px; }
+  .hero h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.1; margin: 0 0 12px; }
+  .hero p { color: var(--muted); max-width: 680px; font-size: 1.1rem; margin: 0 0 24px; }
+  .btn { display: inline-block; padding: 10px 18px; border-radius: 6px; font-weight: 600;
+         text-decoration: none; margin: 0 10px 10px 0; }
+  .btn.primary { background: var(--blue); color: #fff; }
+  .btn.ghost { border: 1px solid var(--line); color: var(--text); }
+  .hero img { width: 100%; border-radius: 10px; border: 1px solid var(--line); margin-top: 20px; }
+  section { padding: 44px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 1.6rem; margin: 0 0 6px; }
+  .lead { color: var(--muted); margin: 0 0 22px; max-width: 720px; }
+  h3 { margin: 26px 0 8px; font-size: 1.1rem; }
+  .grid { display: grid; gap: 14px; }
+  .g2 { grid-template-columns: repeat(2, 1fr); }
+  .g4 { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .card { background: var(--panel); border-radius: 8px; padding: 16px 18px; }
+  .card h4 { margin: 0 0 4px; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .card p { margin: 0; }
+  .state { border-left: 5px solid; }
+  .arch { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; margin: 6px 0 4px; }
+  .arch .node { flex: 1 1 150px; background: var(--panel2); border: 1px solid var(--line);
+                border-radius: 8px; padding: 12px 14px; }
+  .arch .node b { display: block; }
+  .arch .node span { color: var(--muted); font-size: .85rem; }
+  .arch .arrow { align-self: center; color: var(--muted); font-size: 1.4rem; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 8px; overflow: hidden; font-size: .93rem; }
+  th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; background: var(--panel2); }
+  tr:last-child td { border-bottom: 0; }
+  figure { margin: 0; }
+  figure img { width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; background: var(--panel); }
+  figcaption { color: var(--muted); font-size: .85rem; margin-top: 6px; }
+  .stat { font-size: 2rem; font-weight: 700; line-height: 1.1; }
+  code, pre { font-family: Consolas, "SFMono-Regular", Menlo, monospace; font-size: .88rem; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; }
+  code { background: var(--panel); padding: 1px 6px; border-radius: 4px; }
+  pre code { background: none; padding: 0; }
+  .note { color: var(--muted); font-size: .9rem; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--muted); font-size: .9rem; }
+  @media (max-width: 720px) { .g2 { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { nav { display: none; } .hero { padding-top: 40px; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <b>ROBOTIC ARM PRODUCTION LINE</b>
+  <nav><a href="#line">The line</a><a href="#hmi">HMI</a><a href="#data">Data</a><a href="#cmms">CMMS</a><a href="#run">Run it</a></nav>
+</div></header>
+
+<main>
+<div class="wrap hero">
+  <h1>A production line for a<br>3-DOF robotic arm</h1>
+  <p>A Python simulation with a defect-aware backend, an operator HMI, InfluxDB time-series storage,
+     a Grafana dashboard and a CMMS for planned and unplanned downtime.
+     Final project for Advanced Programming (SRH, Applied Mechatronics) by Shams Abid.</p>
+  <a class="btn primary" href="https://github.com/Shakiwwi/robotic-arm-production-line">Source code</a>
+  <a class="btn ghost" href="https://github.com/Shakiwwi/CMMS">CMMS repository</a>
+  <img src="screenshots/hmi_v2.png" alt="The final HMI while the line is running">
+</div>
+
+<section id="overview"><div class="wrap">
+  <h2>How it fits together</h2>
+  <p class="lead">The backend simulates the line. The HMI controls it and stores its data. Grafana reads from InfluxDB, and the CMMS receives every downtime event.</p>
+  <div class="arch">
+    <div class="node"><b>Backend</b><span>arm_backend.py<br>14 parts, QC, defects, thermal model</span></div>
+    <div class="arrow">&rarr;</div>
+    <div class="node"><b>HMI</b><span>hmi.py (Tkinter)<br>start / stop / reset, faults</span></div>
+    <div class="arrow">&rarr;</div>
+    <div class="node"><b>InfluxDB</b><span>bucket factory<br>temperature, state, counts, defects</span></div>
+    <div class="arrow">&rarr;</div>
+    <div class="node"><b>Grafana</b><span>live dashboard<br>Flux queries</span></div>
+  </div>
+  <div class="arch">
+    <div class="node"><b>HMI &rarr; CMMS</b><span>every scheduled and unscheduled downtime is posted to the CMMS web app (Flask + SQLite) as JSON</span></div>
+  </div>
+</div></section>
+
+<section id="line"><div class="wrap">
+  <h2>The product and the line</h2>
+  <p class="lead">A 3-DOF robotic arm with 14 part types, built through component production, component QC, six sub-assemblies, final assembly, a calibration test and packaging.</p>
+  <h3>Machine states (E10)</h3>
+  <div class="grid g4">
+    <div class="card state" style="border-color:var(--green)"><h4>Productive</h4><p>Line is producing</p></div>
+    <div class="card state" style="border-color:var(--yellow)"><h4>Standby</h4><p>Stopped by the operator</p></div>
+    <div class="card state" style="border-color:var(--red)"><h4>Unscheduled downtime</h4><p>Fault: assembly servo overheat</p></div>
+    <div class="card state" style="border-color:var(--blue)"><h4>Scheduled downtime</h4><p>Planned inspection every 2 weeks</p></div>
+  </div>
+  <h3>Parts</h3>
+  <p>Base plate, turntable bracket, shoulder bracket, servo (&times;4), servo horn (&times;4), link 1, link 2, gripper body, gripper finger (&times;2), pivot pin (&times;2), controller board, power connector, wiring harness and an M3 screw kit.
+     Sub-assemblies: base joint, shoulder joint, elbow joint, gripper, controller unit and arm structure.</p>
+  <h3>Defects and their reasons</h3>
+  <p class="note">Every rejected item is logged with its stage, item and reason.</p>
+  <table>
+    <tr><th>Stage</th><th>Item</th><th>Reason</th></tr>
+    <tr><td>Component QC</td><td>Link 1 / link 2</td><td>Bent, wrong length</td></tr>
+    <tr><td>Component QC</td><td>Servo</td><td>Jitters under load, does not reach full range</td></tr>
+    <tr><td>Component QC</td><td>Gripper finger</td><td>Fingers do not close evenly</td></tr>
+    <tr><td>Component QC</td><td>Controller board</td><td>Firmware flash failed</td></tr>
+    <tr><td>Component QC</td><td>Wiring harness</td><td>Loose wire connection</td></tr>
+    <tr><td>Component QC</td><td>Pivot pin</td><td>Loose fit</td></tr>
+    <tr><td>Sub-assembly test</td><td>Joints, gripper, controller unit, arm structure</td><td>Range-of-motion, open/close or self-test failed; structure not straight</td></tr>
+    <tr><td>Final QC</td><td>Robot arm</td><td>Position error above tolerance</td></tr>
+  </table>
+</div></section>
+
+<section id="hmi"><div class="wrap">
+  <h2>The HMI</h2>
+  <p class="lead">START, STOP and RESET, the production state, a fault banner, KPI cards, a process-flow view, a defect log and the part bins. The first version was functional; the final one is built as an operator panel.</p>
+  <div class="grid g2">
+    <figure><img src="screenshots/hmi_v1.png" alt="Early HMI running"><figcaption>Early version, running</figcaption></figure>
+    <figure><img src="screenshots/hmi_v2.png" alt="Final HMI running"><figcaption>Final version, running</figcaption></figure>
+    <figure><img src="screenshots/hmi_v1_fault.png" alt="Early HMI in fault"><figcaption>Early version, overheat fault</figcaption></figure>
+    <figure><img src="screenshots/hmi_v2_fault.png" alt="Final HMI in fault"><figcaption>Final version, overheat fault</figcaption></figure>
+  </div>
+  <h3>Simulation model</h3>
+  <div class="grid g2">
+    <div class="card"><h4>Overheating</h4><p>The assembly servo heats with a random load per work cycle and cools through a fan whose efficiency degrades with run time. At 70 &deg;C the line stops; RESET works below 45 &deg;C.</p></div>
+    <div class="card"><h4>Preventive maintenance</h4><p>Every 2 weeks of factory time the line stops for an inspection (2 weeks are compressed into 2.5 minutes in the demo). The inspection services the fan.</p></div>
+  </div>
+  <p class="note">In 40 simulated runs of equal length, the biweekly inspection cut overheat faults from 981 to 440, about 55&nbsp;% fewer. This is a result of the simplified thermal model, not a physical measurement.</p>
+</div></section>
+
+<section id="data"><div class="wrap">
+  <h2>Data: InfluxDB and Grafana</h2>
+  <p class="lead">The HMI writes the assembly servo temperature, the machine state, the shipped and rejected counts and every defect event to InfluxDB. Grafana queries them with Flux.</p>
+  <figure><img src="screenshots/grafana_dashboard.png" alt="Grafana dashboard"><figcaption>Grafana dashboard: assembly servo temperature, machine state, arms shipped, defects by reason</figcaption></figure>
+  <h3>Data model</h3>
+  <table>
+    <tr><th>Measurement</th><th>Tags</th><th>Fields</th></tr>
+    <tr><td><code>machine</code></td><td>line</td><td>temperature, parts_total, rejected_total, state</td></tr>
+    <tr><td><code>defect</code></td><td>line, stage, item, reason</td><td>count</td></tr>
+  </table>
+  <h3>Data in InfluxDB</h3>
+  <figure><img src="screenshots/influx_data_explorer.png" alt="InfluxDB Data Explorer"><figcaption>InfluxDB Data Explorer: bucket factory, measurement machine, field temperature</figcaption></figure>
+</div></section>
+
+<section id="cmms"><div class="wrap">
+  <h2>CMMS: downtime and maintenance</h2>
+  <p class="lead">A Flask web app with a SQLite database. It tracks the line equipment, flags overdue maintenance, plans the biweekly inspection in a calendar and logs every fault the HMI reports.</p>
+  <div class="grid g2">
+    <figure><img src="screenshots/cmms_downtime.png" alt="CMMS downtime page"><figcaption>Downtime page: calendar and log</figcaption></figure>
+    <figure><img src="screenshots/cmms_alerts.png" alt="CMMS alerts page"><figcaption>Alerts page: overdue and upcoming maintenance</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="run"><div class="wrap">
+  <h2>Run it yourself</h2>
+  <p class="lead">Requires Python 3.10+ and Docker Desktop.</p>
+<pre><code>git clone https://github.com/Shakiwwi/robotic-arm-production-line.git
+cd robotic-arm-production-line
+docker compose up -d
+python -m pip install -r requirements.txt
+python hmi.py</code></pre>
+  <p>Grafana runs at <code>localhost:3300</code> (admin / admin), InfluxDB at <code>localhost:8086</code> (admin / admin12345). Import <code>dashboard.json</code> into Grafana to get the dashboard. The HMI also runs without Docker. The CMMS is started separately; see its repository.</p>
+  <h3>AI assistance</h3>
+  <p>Claude was used for planning, code and debugging. Prompts, outputs and error fixes are documented in the appendix of the project report.</p>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  Shams Abid &middot; Advanced Programming &middot; SRH Applied Mechatronics &middot;
+  <a href="https://github.com/Shakiwwi/robotic-arm-production-line">Source code</a> &middot;
+  <a href="https://github.com/Shakiwwi/CMMS">CMMS repository</a>
+</div></footer>
+</body>
+</html>
