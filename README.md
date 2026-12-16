@@ -105,6 +105,8 @@ Panels: assembly servo temperature, machine state timeline, arms shipped, defect
 | `machine` | `line=A` | `temperature`, `parts_total`, `rejected_total`, `state` |
 | `defect` | `line`, `stage`, `item`, `reason` | `count` |
 
+![InfluxDB Data Explorer](screenshots/influx_data_explorer.png)
+
 ## CMMS (downtime and maintenance)
 
 The CMMS web app lives in a separate repository: https://github.com/Shakiwwi/CMMS
@@ -120,6 +122,8 @@ The HMI works without the CMMS running.
 
 ![CMMS downtime](screenshots/cmms_downtime.png)
 
+![CMMS alerts](screenshots/cmms_alerts.png)
+
 ## Repository structure
 
 ```
@@ -133,9 +137,12 @@ screenshots/          HMI, Grafana, InfluxDB and CMMS screenshots
 
 ## HMI development
 
-| Early version | Final version |
-|---|---|
-| ![v1](screenshots/hmi_v1.png) | ![v2](screenshots/hmi_v2.png) |
+| | Early version | Final version |
+|---|---|---|
+| **Running** | ![v1 running](screenshots/hmi_v1.png) | ![v2 running](screenshots/hmi_v2.png) |
+| **Fault** | ![v1 fault](screenshots/hmi_v1_fault.png) | ![v2 fault](screenshots/hmi_v2_fault.png) |
+
+More early versions are in `screenshots/early_versions/`.
 
 ## AI use
 
